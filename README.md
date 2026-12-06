@@ -19,6 +19,11 @@ Run `EQZoneMapper.exe`. On first run, pick your EverQuest folder.
 - **Generated map** / **Zone geometry**: turning either on loads the zone's geometry. Adjust the
   generation settings and the map rebuilds as you go. **Save** writes `maps\ZoneMapper\<zone>.txt`;
   **Save as defaults** keeps the settings for next time.
+- **Only inside a box (this zone)**: for zones wrapped in something you don't want mapped (Plane of
+  Sky sits inside a giant box), size a box by moving its North, South, West and East sides, Top and
+  Bottom (north is up on the map, as in game). It's drawn in yellow, the zone geometry is cut to it,
+  and lines stop at its sides. Each zone remembers its own box (`[ZoneBoxes]` in the config file),
+  and Generate missing maps uses it.
 - **Generate missing maps** builds a map, with the current generation settings, for every zone in your
   install that has no map in `maps\ZoneMapper` yet. It runs in the background with a progress bar and
   can be cancelled; failures are listed when you hover the button afterwards.
@@ -54,6 +59,9 @@ Kept in `config\EQZoneMapper.ini` next to the program. Generation settings (`[Se
 | MinChainLength | 10 | drop connected runs of lines shorter than this |
 | SimplifyTolerance | 1 | how far simplified lines may stray from the geometry |
 | MaxLines | 150000 | cap per map; the longest runs are kept (0 = no cap) |
+| DropBelowZone | 1 | leave out geometry hanging below the zone: flat planes under the whole zone, leftover objects and rooms |
+| BelowZoneGap | 500 | how tall an empty height gap must be to cut geometry off from the zone |
+| BelowZoneMaxShare | 0.1 | only leave out geometry with at most this share of the zone's triangles, so real lower levels stay |
 
 ## Building
 

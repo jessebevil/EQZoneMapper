@@ -118,6 +118,47 @@ float DistanceToSegment(const MapPoint& p, const MapPoint& a, const MapPoint& b)
 
 // Cuts a triangle with the planes z = k * step. A vertex exactly on a plane counts as above
 // it, so an edge lying on a plane is emitted once, by the triangle that hangs below it.
+bool TriangleOverlapsBox(const MapPoint (&p)[3], const MapPoint& lo, const MapPoint& hi)
+{
+	return std::max({ p[0].x, p[1].x, p[2].x }) >= lo.x && std::min({ p[0].x, p[1].x, p[2].x }) <= hi.x
+		&& std::max({ p[0].y, p[1].y, p[2].y }) >= lo.y && std::min({ p[0].y, p[1].y, p[2].y }) <= hi.y
+		&& std::max({ p[0].z, p[1].z, p[2].z }) >= lo.z && std::min({ p[0].z, p[1].z, p[2].z }) <= hi.z;
+}
+
+// Cuts segment a-b down to the part inside the box. False if none of it is inside.
+bool ClipSegmentToBox(MapPoint& a, MapPoint& b, const MapPoint& lo, const MapPoint& hi)
+{
+	const float start[3] = { a.x, a.y, a.z };
+	const float delta[3] = { b.x - a.x, b.y - a.y, b.z - a.z };
+	const float boxLo[3] = { lo.x, lo.y, lo.z };
+	const float boxHi[3] = { hi.x, hi.y, hi.z };
+
+	float t0 = 0.f, t1 = 1.f;
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (delta[axis] == 0.f)
+		{
+			if (start[axis] < boxLo[axis] || start[axis] > boxHi[axis])
+				return false;
+			continue;
+		}
+
+		float tLo = (boxLo[axis] - start[axis]) / delta[axis];
+		float tHi = (boxHi[axis] - start[axis]) / delta[axis];
+		if (tLo > tHi)
+			std::swap(tLo, tHi);
+		t0 = std::max(t0, tLo);
+		t1 = std::min(t1, tHi);
+		if (t0 > t1)
+			return false;
+	}
+
+	const MapPoint from = a;
+	a = { from.x + delta[0] * t0, from.y + delta[1] * t0, from.z + delta[2] * t0 };
+	b = { from.x + delta[0] * t1, from.y + delta[1] * t1, from.z + delta[2] * t1 };
+	return true;
+}
+
 void SliceTriangle(const MapPoint (&p)[3], float step, std::vector<std::pair<MapPoint, MapPoint>>& out)
 {
 	float zMin = std::min({ p[0].z, p[1].z, p[2].z });
@@ -417,6 +458,56 @@ bool LoadZoneMesh(const std::string& zoneShortName, const std::string& eqPath, Z
 	return true;
 }
 
+std::vector<uint8_t> FindGeometryBelowZone(const ZoneMesh& mesh, float gap, float maxShare)
+{
+	const size_t triCount = mesh.up.size();
+	std::vector<uint8_t> below(triCount, 0);
+	if (triCount == 0 || gap <= 0.f)
+		return below;
+
+	// Split the triangles into layers wherever no triangle spans `gap` units of height.
+	std::vector<float> low(triCount), high(triCount);
+	std::vector<uint32_t> order(triCount);
+	for (size_t t = 0; t < triCount; ++t)
+	{
+		const MapPoint* p = &mesh.verts[t * 3];
+		low[t] = std::min({ p[0].z, p[1].z, p[2].z });
+		high[t] = std::max({ p[0].z, p[1].z, p[2].z });
+		order[t] = static_cast<uint32_t>(t);
+	}
+	std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return low[a] < low[b]; });
+
+	struct Layer
+	{
+		size_t first, count; // into `order`
+	};
+	std::vector<Layer> layers;
+	float top = -FLT_MAX;
+	for (size_t i = 0; i < triCount; ++i)
+	{
+		const uint32_t t = order[i];
+		if (layers.empty() || low[t] > top + gap)
+			layers.push_back({ i, 0 });
+		++layers.back().count;
+		top = std::max(top, high[t]);
+	}
+
+	// The zone is the layer with the most triangles; small layers under it are left out.
+	const size_t zone = static_cast<size_t>(std::max_element(layers.begin(), layers.end(),
+		[](const Layer& a, const Layer& b) { return a.count < b.count; }) - layers.begin());
+
+	for (size_t l = 0; l < zone; ++l)
+	{
+		if (layers[l].count > maxShare * layers[zone].count)
+			continue;
+
+		for (size_t i = layers[l].first; i < layers[l].first + layers[l].count; ++i)
+			below[order[i]] = 1;
+	}
+
+	return below;
+}
+
 bool BuildZoneMap(const std::string& zoneShortName, const std::string& eqPath, const MapOptions& options,
 	std::vector<MapLine>& outLines, MapBuildStats& stats, std::string& error,
 	const std::atomic_bool* cancel)
@@ -450,6 +541,10 @@ bool BuildMapFromMesh(const ZoneMesh& mesh, const MapOptions& options, std::vect
 	const bool slice = options.wallSlices && options.sliceStep > 0.f;
 	const bool sliceNearFloors = slice && options.sliceNearFloorsOnly;
 
+	std::vector<uint8_t> below;
+	if (options.dropBelowZone)
+		below = FindGeometryBelowZone(mesh, options.belowZoneGap, options.belowZoneMaxShare);
+
 	PointWelder points;
 	FloorGrid floorGrid;
 	std::unordered_map<uint64_t, uint32_t> floorEdgeCounts;
@@ -463,9 +558,22 @@ bool BuildMapFromMesh(const ZoneMesh& mesh, const MapOptions& options, std::vect
 			return false;
 		}
 
+		if (!below.empty() && below[t])
+		{
+			++stats.belowZoneTriangles;
+			continue;
+		}
+
 		const MapPoint* tp = &mesh.verts[static_cast<size_t>(t) * 3];
 		MapPoint p[3] = { tp[0], tp[1], tp[2] };
 		const float up = mesh.up[t];
+
+		// Triangles reaching into the box are kept whole; their lines are cut at the box below.
+		if (options.clipToBox && !TriangleOverlapsBox(p, options.boxMin, options.boxMax))
+		{
+			++stats.outsideBoxTriangles;
+			continue;
+		}
 
 		if (up >= floorCos)
 		{
@@ -527,6 +635,25 @@ bool BuildMapFromMesh(const ZoneMesh& mesh, const MapOptions& options, std::vect
 			segmentKeys.insert(EdgeKey(wa, wb));
 	}
 	slices.clear();
+
+	if (options.clipToBox)
+	{
+		std::unordered_set<uint64_t> clipped;
+		clipped.reserve(segmentKeys.size());
+		for (uint64_t key : segmentKeys)
+		{
+			MapPoint a = points[static_cast<uint32_t>(key >> 32)];
+			MapPoint b = points[static_cast<uint32_t>(key & 0xffffffffu)];
+			if (!ClipSegmentToBox(a, b, options.boxMin, options.boxMax))
+				continue;
+
+			uint32_t wa = points.Add(a);
+			uint32_t wb = points.Add(b);
+			if (wa != wb)
+				clipped.insert(EdgeKey(wa, wb));
+		}
+		segmentKeys = std::move(clipped);
+	}
 
 	stats.rawSegments = static_cast<int>(segmentKeys.size());
 

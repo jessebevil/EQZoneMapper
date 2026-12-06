@@ -17,6 +17,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 
 namespace fs = std::filesystem;
@@ -25,6 +26,7 @@ namespace {
 
 constexpr const char* MAP_FOLDER_NAME = "ZoneMapper";
 constexpr const char* SETTINGS_SECTION = "Settings"; // map generation options
+constexpr const char* BOX_SECTION = "ZoneBoxes";     // per-zone box to generate inside
 constexpr const char* VIEWER_SECTION = "Viewer";
 constexpr float FOV_DEGREES = 50.f;
 
@@ -198,6 +200,9 @@ Viewer::Viewer(const ViewerStartup& startup)
 
 Viewer::~Viewer()
 {
+	if (m_boxDirty)
+		SaveZoneBox();
+
 	StopBatch();
 
 	m_scanCancel = true;
@@ -246,6 +251,9 @@ void Viewer::LoadSettings()
 	m_options.minChainLength = ReadIniFloat(ini, SETTINGS_SECTION, "MinChainLength", m_options.minChainLength);
 	m_options.maxLines = ReadIniInt(ini, SETTINGS_SECTION, "MaxLines", m_options.maxLines);
 	m_options.simplifyTolerance = ReadIniFloat(ini, SETTINGS_SECTION, "SimplifyTolerance", m_options.simplifyTolerance);
+	m_options.dropBelowZone = ReadIniBool(ini, SETTINGS_SECTION, "DropBelowZone", m_options.dropBelowZone);
+	m_options.belowZoneGap = ReadIniFloat(ini, SETTINGS_SECTION, "BelowZoneGap", m_options.belowZoneGap);
+	m_options.belowZoneMaxShare = ReadIniFloat(ini, SETTINGS_SECTION, "BelowZoneMaxShare", m_options.belowZoneMaxShare);
 }
 
 void Viewer::SaveViewerSettings()
@@ -288,8 +296,40 @@ void Viewer::SaveMapOptionsAsDefaults()
 	WriteIni(ini, SETTINGS_SECTION, "MinChainLength", std::to_string(m_options.minChainLength));
 	WriteIni(ini, SETTINGS_SECTION, "MaxLines", std::to_string(m_options.maxLines));
 	WriteIni(ini, SETTINGS_SECTION, "SimplifyTolerance", std::to_string(m_options.simplifyTolerance));
+	WriteIni(ini, SETTINGS_SECTION, "DropBelowZone", m_options.dropBelowZone ? "1" : "0");
+	WriteIni(ini, SETTINGS_SECTION, "BelowZoneGap", std::to_string(m_options.belowZoneGap));
+	WriteIni(ini, SETTINGS_SECTION, "BelowZoneMaxShare", std::to_string(m_options.belowZoneMaxShare));
 
 	SetStatus("Saved these settings as the defaults.");
+}
+
+// Boxes are per zone: "<zone>=minX maxX minY maxY minZ maxZ" in map coordinates.
+bool Viewer::ReadZoneBox(const std::string& zone, MapPoint& lo, MapPoint& hi) const
+{
+	const std::string value = ReadIni(ConfigPath(), BOX_SECTION, zone.c_str(), "");
+	return sscanf_s(value.c_str(), "%f %f %f %f %f %f", &lo.x, &hi.x, &lo.y, &hi.y, &lo.z, &hi.z) == 6;
+}
+
+void Viewer::SaveZoneBox()
+{
+	m_boxDirty = false;
+	if (m_zone.empty())
+		return;
+
+	const std::string ini = ConfigPath();
+	std::error_code ec;
+	fs::create_directories(fs::path(ini).parent_path(), ec);
+
+	if (!m_options.clipToBox)
+	{
+		WritePrivateProfileStringA(BOX_SECTION, m_zone.c_str(), nullptr, ini.c_str()); // removes it
+		return;
+	}
+
+	char value[160];
+	sprintf_s(value, "%.1f %.1f %.1f %.1f %.1f %.1f", m_options.boxMin.x, m_options.boxMax.x, m_options.boxMin.y,
+		m_options.boxMax.y, m_options.boxMin.z, m_options.boxMax.z);
+	WriteIni(ini, BOX_SECTION, m_zone.c_str(), value);
 }
 
 //----------------------------------------------------------------------------
@@ -448,8 +488,13 @@ void Viewer::SetStatus(std::string text, bool error)
 
 void Viewer::SelectZone(const std::string& zone)
 {
+	if (m_boxDirty)
+		SaveZoneBox();
+
 	m_zone = zone;
+	m_options.clipToBox = ReadZoneBox(zone, m_options.boxMin, m_options.boxMax);
 	m_mesh.reset();
+	m_meshBelowZone.clear();
 	m_lines.clear();
 	m_stats = {};
 	m_meshError.clear();
@@ -517,6 +562,8 @@ void Viewer::StartLoad(const std::string& zone)
 			return result;
 
 		result.mesh = mesh;
+		if (options.dropBelowZone)
+			result.belowZone = FindGeometryBelowZone(*mesh, options.belowZoneGap, options.belowZoneMaxShare);
 		result.ok = BuildMapFromMesh(*mesh, options, result.lines, result.stats, result.error);
 		result.seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 		return result;
@@ -542,6 +589,8 @@ void Viewer::StartRebuild()
 		BuildResult result;
 		result.zone = zone;
 		auto start = std::chrono::steady_clock::now();
+		if (options.dropBelowZone)
+			result.belowZone = FindGeometryBelowZone(*mesh, options.belowZoneGap, options.belowZoneMaxShare);
 		result.ok = BuildMapFromMesh(*mesh, options, result.lines, result.stats, result.error);
 		result.seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 		return result;
@@ -568,13 +617,29 @@ void Viewer::PollJob()
 			if (m_jobIsLoad)
 			{
 				m_mesh = result.mesh;
+				m_meshBelowZone = std::move(result.belowZone);
 				m_meshListDirty = true;
+
+				m_meshLo = { FLT_MAX, FLT_MAX, FLT_MAX };
+				m_meshHi = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+				for (const MapPoint& p : m_mesh->verts)
+				{
+					m_meshLo = { std::min(m_meshLo.x, p.x), std::min(m_meshLo.y, p.y), std::min(m_meshLo.z, p.z) };
+					m_meshHi = { std::max(m_meshHi.x, p.x), std::max(m_meshHi.y, p.y), std::max(m_meshHi.z, p.z) };
+				}
 
 				// Only reframe if there was no map file to frame on already.
 				bool hadView = m_mapFile.filesRead > 0;
 				UpdateZRange();
 				if (!hadView)
 					m_frameRequested = true;
+			}
+			else if (result.belowZone != m_meshBelowZone)
+			{
+				// Different geometry left out: redraw it, and the height range changes with it.
+				m_meshBelowZone = std::move(result.belowZone);
+				m_meshListDirty = true;
+				UpdateZRange();
 			}
 
 			m_lines = std::move(result.lines);
@@ -585,8 +650,16 @@ void Viewer::PollJob()
 			if (result.ok)
 			{
 				char text[256];
-				sprintf_s(text, "%s: generated %d lines from %d triangles in %.2fs%s", m_zone.c_str(), m_stats.lines,
-					m_stats.triangles, m_buildSeconds, m_stats.trimmedLines > 0 ? " (hit Max lines)" : "");
+				char below[128] = "";
+				if (m_stats.belowZoneTriangles > 0 && m_stats.outsideBoxTriangles > 0)
+					sprintf_s(below, " (%d below the zone and %d outside the box left out)", m_stats.belowZoneTriangles,
+						m_stats.outsideBoxTriangles);
+				else if (m_stats.belowZoneTriangles > 0)
+					sprintf_s(below, " (%d below the zone left out)", m_stats.belowZoneTriangles);
+				else if (m_stats.outsideBoxTriangles > 0)
+					sprintf_s(below, " (%d outside the box left out)", m_stats.outsideBoxTriangles);
+				sprintf_s(text, "%s: generated %d lines from %d triangles%s in %.2fs%s", m_zone.c_str(), m_stats.lines,
+					m_stats.triangles, below, m_buildSeconds, m_stats.trimmedLines > 0 ? " (hit Max lines)" : "");
 				SetStatus(text);
 			}
 			else
@@ -690,6 +763,17 @@ void Viewer::StartBatch(int limit)
 		return;
 	}
 
+	// Each zone gets its own box, if it has one, not the selected zone's.
+	if (m_boxDirty)
+		SaveZoneBox();
+	std::map<std::string, std::pair<MapPoint, MapPoint>> boxes;
+	for (const std::string& zone : zones)
+	{
+		MapPoint lo, hi;
+		if (ReadZoneBox(zone, lo, hi))
+			boxes[zone] = { lo, hi };
+	}
+
 	m_batchTotal = static_cast<int>(zones.size());
 	m_batchDone = 0;
 	m_batchFailed = 0;
@@ -702,8 +786,8 @@ void Viewer::StartBatch(int limit)
 	m_batchRunning = true;
 	m_batchWasRunning = true;
 
-	m_batchThread = std::thread([this, zones = std::move(zones), eqPath = m_eqPath, options = m_options,
-		folder = fs::path(GeneratedMapFolder())]() {
+	m_batchThread = std::thread([this, zones = std::move(zones), eqPath = m_eqPath, settings = m_options,
+		boxes = std::move(boxes), folder = fs::path(GeneratedMapFolder())]() {
 		for (const std::string& zone : zones)
 		{
 			if (m_batchCancel)
@@ -712,6 +796,15 @@ void Viewer::StartBatch(int limit)
 			{
 				std::scoped_lock lock(m_batchMutex);
 				m_batchCurrent = zone;
+			}
+
+			MapOptions options = settings;
+			auto box = boxes.find(zone);
+			options.clipToBox = box != boxes.end();
+			if (options.clipToBox)
+			{
+				options.boxMin = box->second.first;
+				options.boxMax = box->second.second;
 			}
 
 			std::vector<MapLine> lines;
@@ -1143,7 +1236,8 @@ void Viewer::DrawGeneration()
 	ImGui::SetItemTooltip("Cut walls horizontally every slice step. Catches walls not joined to their floor.");
 
 	ImGui::BeginDisabled(!m_options.wallSlices);
-	changed |= ImGui::SliderFloat("Slice step", &m_options.sliceStep, 5.f, 50.f, "%.0f");
+	changed |= ImGui::SliderFloat("Slice step", &m_options.sliceStep, 5.f, 200.f, "%.0f");
+	ImGui::SetItemTooltip("Height between wall slices.");
 	changed |= ImGui::Checkbox("Only just above floors", &m_options.sliceNearFloorsOnly);
 	ImGui::SetItemTooltip("Keep one slice per wall per floor level instead of rings all the way up.");
 	ImGui::BeginDisabled(!m_options.sliceNearFloorsOnly);
@@ -1159,6 +1253,74 @@ void Viewer::DrawGeneration()
 	changed |= ImGui::SliderInt("Max lines", &m_options.maxLines, 0, 300000);
 	ImGui::SetItemTooltip("Cap per map; the longest runs are kept. 0 = no cap.");
 
+	changed |= ImGui::Checkbox("Leave out geometry below the zone", &m_options.dropBelowZone);
+	ImGui::SetItemTooltip("Leave out flat planes under the whole zone and leftover objects or rooms hanging\n"
+		"below it, cut off from the zone by an empty height gap.");
+	ImGui::BeginDisabled(!m_options.dropBelowZone);
+	changed |= ImGui::SliderFloat("Gap below zone", &m_options.belowZoneGap, 100.f, 2000.f, "%.0f");
+	ImGui::SetItemTooltip("How tall an empty gap has to be to cut geometry off from the zone.");
+	float sharePercent = m_options.belowZoneMaxShare * 100.f;
+	if (ImGui::SliderFloat("Max size below", &sharePercent, 0.f, 50.f, "%.0f%%"))
+	{
+		m_options.belowZoneMaxShare = sharePercent / 100.f;
+		changed = true;
+	}
+	ImGui::SetItemTooltip("Only leave out geometry with at most this share of the zone's triangles,\n"
+		"so real lower levels (mines, undercities) stay.");
+	ImGui::EndDisabled();
+
+	// The box is kept per zone, not with the settings above.
+	ImGui::BeginDisabled(!m_mesh);
+	if (ImGui::Checkbox("Only inside a box (this zone)", &m_options.clipToBox))
+	{
+		if (m_options.clipToBox && m_mesh && !ReadZoneBox(m_zone, m_options.boxMin, m_options.boxMax))
+		{
+			m_options.boxMin = m_meshLo;
+			m_options.boxMax = m_meshHi;
+		}
+		m_boxDirty = true;
+		changed = true;
+	}
+	ImGui::SetItemTooltip("Map only what's inside a box you size, shown in yellow. Remembered for this zone,\n"
+		"and used by Generate missing maps. North is up on the map, as in game.");
+	if (m_options.clipToBox && m_mesh)
+	{
+		const float speed = std::max({ m_meshHi.x - m_meshLo.x, m_meshHi.y - m_meshLo.y, m_meshHi.z - m_meshLo.z }) / 1000.f;
+		bool boxChanged = false;
+
+		// One slider per side, each kept from crossing its opposite. Map x grows eastward and
+		// map y southward, so west and north are the smaller values.
+		auto side = [&](const char* label, float* value, float lo, float hi) {
+			boxChanged |= ImGui::DragFloat(label, value, speed, lo, hi, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SetItemTooltip("Drag to move this side of the box, or double-click to type a value.");
+		};
+		MapPoint& lo = m_options.boxMin;
+		MapPoint& hi = m_options.boxMax;
+		side("North side", &lo.y, m_meshLo.y, hi.y);
+		side("South side", &hi.y, lo.y, m_meshHi.y);
+		side("West side", &lo.x, m_meshLo.x, hi.x);
+		side("East side", &hi.x, lo.x, m_meshHi.x);
+		side("Top", &hi.z, lo.z, m_meshHi.z);
+		side("Bottom", &lo.z, m_meshLo.z, hi.z);
+		if (ImGui::Button("Reset box to the whole zone"))
+		{
+			m_options.boxMin = m_meshLo;
+			m_options.boxMax = m_meshHi;
+			boxChanged = true;
+		}
+
+		if (boxChanged)
+		{
+			m_boxDirty = true;
+			changed = true;
+		}
+	}
+	ImGui::EndDisabled();
+
+	// Saved once you let go, not on every step of a drag.
+	if (m_boxDirty && !ImGui::IsAnyItemActive())
+		SaveZoneBox();
+
 	if (changed && m_autoRebuild)
 		StartRebuild();
 
@@ -1171,7 +1333,11 @@ void Viewer::DrawGeneration()
 	ImGui::SameLine();
 	if (ImGui::Button("Defaults"))
 	{
-		m_options = MapOptions{};
+		MapOptions defaults;
+		defaults.clipToBox = m_options.clipToBox; // the zone's box isn't a setting
+		defaults.boxMin = m_options.boxMin;
+		defaults.boxMax = m_options.boxMax;
+		m_options = defaults;
 		StartRebuild();
 	}
 	ImGui::EndDisabled();
@@ -1394,8 +1560,11 @@ bool Viewer::ComputeBounds(Vec3& lo, Vec3& hi) const
 
 	if (m_mesh)
 	{
-		for (const MapPoint& p : m_mesh->verts)
-			add(p);
+		for (size_t i = 0; i < m_mesh->verts.size(); ++i)
+		{
+			if (m_meshBelowZone.empty() || !m_meshBelowZone[i / 3])
+				add(m_mesh->verts[i]);
+		}
 	}
 
 	for (const MapLine& line : m_lines)
@@ -1492,6 +1661,9 @@ void Viewer::RebuildMeshList()
 
 		for (size_t t = 0; t < triCount; ++t)
 		{
+			if (!m_meshBelowZone.empty() && m_meshBelowZone[t])
+				continue;
+
 			Vec3 v[3];
 			for (int i = 0; i < 3; ++i)
 				v[i] = ToRender(m_mesh->verts[t * 3 + i]);
@@ -1630,12 +1802,56 @@ void Viewer::Render(int width, int height)
 			glEnable(GL_CULL_FACE);
 		}
 
+		// Only what's inside the box: its height sides tighten the height filter's planes, and
+		// planes 2-5 take the other four (render y is the negated map y).
+		const bool box = m_options.clipToBox;
+		if (box)
+		{
+			const MapPoint& lo = m_options.boxMin;
+			const MapPoint& hi = m_options.boxMax;
+			const double zLo = m_heightFilter ? std::max(lo.z, m_filterMin) : lo.z;
+			const double zHi = m_heightFilter ? std::min(hi.z, m_filterMax) : hi.z;
+			const double planes[6][4] = {
+				{ 0.0, 0.0, 1.0, -zLo },
+				{ 0.0, 0.0, -1.0, zHi },
+				{ 1.0, 0.0, 0.0, -static_cast<double>(lo.x) },
+				{ -1.0, 0.0, 0.0, static_cast<double>(hi.x) },
+				{ 0.0, 1.0, 0.0, static_cast<double>(hi.y) },
+				{ 0.0, -1.0, 0.0, -static_cast<double>(lo.y) },
+			};
+			for (int i = 0; i < 6; ++i)
+			{
+				glClipPlane(GL_CLIP_PLANE0 + i, planes[i]);
+				glEnable(GL_CLIP_PLANE0 + i);
+			}
+		}
+
 		// Push the surfaces back slightly so lines lying on them stay visible.
 		glEnable(GL_POLYGON_OFFSET_FILL);
 		glPolygonOffset(1.f, 2.f);
 		glCallList(m_meshList);
 		glDisable(GL_POLYGON_OFFSET_FILL);
 		glDisable(GL_CULL_FACE);
+
+		if (box)
+		{
+			for (int i = 2; i < 6; ++i)
+				glDisable(GL_CLIP_PLANE0 + i);
+
+			// Back to just the height filter for the lines.
+			if (m_heightFilter)
+			{
+				const double lower[4] = { 0.0, 0.0, 1.0, -static_cast<double>(m_filterMin) };
+				const double upper[4] = { 0.0, 0.0, -1.0, static_cast<double>(m_filterMax) };
+				glClipPlane(GL_CLIP_PLANE0, lower);
+				glClipPlane(GL_CLIP_PLANE1, upper);
+			}
+			else
+			{
+				glDisable(GL_CLIP_PLANE0);
+				glDisable(GL_CLIP_PLANE1);
+			}
+		}
 	}
 
 	if (m_linesOnTop)
@@ -1659,6 +1875,33 @@ void Viewer::Render(int width, int height)
 
 	glDisable(GL_CLIP_PLANE0);
 	glDisable(GL_CLIP_PLANE1);
+
+	// The box being generated inside, always on top.
+	if (m_options.clipToBox && m_mesh && WantsMesh())
+	{
+		const MapPoint& lo = m_options.boxMin;
+		const MapPoint& hi = m_options.boxMax;
+		Vec3 c[8];
+		for (int i = 0; i < 8; ++i)
+			c[i] = ToRender({ (i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z });
+
+		static constexpr int EDGES[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 },
+			{ 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+
+		glDepthFunc(GL_ALWAYS);
+		glLineWidth(2.f);
+		glColor3f(1.f, 0.85f, 0.1f);
+		glBegin(GL_LINES);
+		for (const auto& [a, b] : EDGES)
+		{
+			glVertex3f(c[a].x, c[a].y, c[a].z);
+			glVertex3f(c[b].x, c[b].y, c[b].z);
+		}
+		glEnd();
+		glLineWidth(1.f);
+		glDepthFunc(GL_LEQUAL);
+	}
+
 	glDisable(GL_DEPTH_TEST);
 }
 

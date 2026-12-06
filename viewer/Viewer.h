@@ -62,6 +62,7 @@ private:
 		std::string error;
 		std::string zone;
 		std::shared_ptr<const ZoneMesh> mesh;
+		std::vector<uint8_t> belowZone; // per mesh triangle; empty if not leaving any out
 		std::vector<MapLine> lines;
 		MapBuildStats stats;
 		float seconds = 0.f;
@@ -72,6 +73,8 @@ private:
 	void SaveViewerSettings();
 	void SaveMapOptionsAsDefaults();
 	std::string ConfigPath() const;
+	bool ReadZoneBox(const std::string& zone, MapPoint& lo, MapPoint& hi) const; // false if the zone has none
+	void SaveZoneBox();
 
 	// zones and map folders
 	void RefreshMapFolders();
@@ -144,6 +147,9 @@ private:
 	// current zone
 	std::string m_zone;
 	std::shared_ptr<const ZoneMesh> m_mesh; // geometry of m_zone, once loaded
+	std::vector<uint8_t> m_meshBelowZone;   // triangles of m_mesh left out as below the zone
+	MapPoint m_meshLo, m_meshHi;            // extent of all of m_mesh
+	bool m_boxDirty = false;                // m_options' box changed since it was saved
 	std::vector<MapLine> m_lines;           // generated map of m_zone
 	MapBuildStats m_stats;
 	float m_buildSeconds = 0.f;

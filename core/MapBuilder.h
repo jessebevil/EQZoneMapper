@@ -54,11 +54,24 @@ struct MapOptions
 
 	// Max deviation allowed when simplifying chains of segments.
 	float simplifyTolerance = 1.0f;
+
+	// Leave out geometry hanging below the zone, cut off from it by an empty height gap of at
+	// least belowZoneGap: flat planes under the whole zone, and leftover objects or rooms players
+	// never reach. Only layers with at most belowZoneMaxShare of the zone's triangles count.
+	bool dropBelowZone = true;
+	float belowZoneGap = 500.f;
+	float belowZoneMaxShare = 0.1f;
+
+	// Only use geometry inside this box (map coordinates), and cut lines off at its sides.
+	bool clipToBox = false;
+	MapPoint boxMin, boxMax;
 };
 
 struct MapBuildStats
 {
 	int triangles = 0;
+	int belowZoneTriangles = 0; // left out by dropBelowZone
+	int outsideBoxTriangles = 0; // left out by clipToBox
 	int floorTriangles = 0;
 	int wallTriangles = 0;
 	int rawSegments = 0;
@@ -77,6 +90,9 @@ struct ZoneMesh
 };
 
 bool LoadZoneMesh(const std::string& zoneShortName, const std::string& eqPath, ZoneMesh& mesh, std::string& error);
+
+// One flag per triangle: 1 if it hangs below the zone (see MapOptions::dropBelowZone).
+std::vector<uint8_t> FindGeometryBelowZone(const ZoneMesh& mesh, float gap, float maxShare);
 
 bool BuildMapFromMesh(const ZoneMesh& mesh, const MapOptions& options, std::vector<MapLine>& outLines,
 	MapBuildStats& stats, std::string& error, const std::atomic_bool* cancel = nullptr);
