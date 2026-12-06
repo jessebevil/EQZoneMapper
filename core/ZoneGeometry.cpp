@@ -1,6 +1,9 @@
 //
 // ZoneGeometry.cpp
 //
+// Copyright (C) 2026 ChatWithThisName. Part of EQZoneMapper, licensed under the GNU GPL v3; see LICENSE.
+// Adapted from EQEmu zone-utilities (GPL v2 or later) and MQ2Nav's mesh generator.
+//
 // Assembles a zone's triangles from what the format readers found: terrain tiles, the zone's own
 // collidable faces, then every placed model.
 //

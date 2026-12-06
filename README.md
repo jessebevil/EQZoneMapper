@@ -70,8 +70,20 @@ next to itself, so put it somewhere writable (not under Program Files).
 
 ## Credits
 
-- The zone file readers in `core\` follow the file formats as worked out by EQEmu's
-  [zone-utilities](https://github.com/EQEmu/zone-utilities) (GPL).
+- The zone readers in `core\` (`S3dZone.cpp`, `EqgZone.cpp`, `ZoneGeometry.cpp`) are adapted from
+  EQEmu's [zone-utilities](https://github.com/EQEmu/zone-utilities) (GPL v2 or later) and the mesh
+  generator of [MQ2Nav](https://github.com/brainiac/MQ2Nav).
 - The UI is [Dear ImGui](https://github.com/ocornut/imgui) 1.92.5 (MIT license, see
   `viewer\imgui\LICENSE.txt`), included unmodified: the core library plus the Win32 and OpenGL 2
   backends.
+
+## License
+
+EQZoneMapper is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, version 3 of the License.
+It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE)
+for details.
+
+If you share `EQZoneMapper.exe`, the GPL requires that its source be available too, for example
+alongside it or at a public link. Dear ImGui keeps its own MIT license.

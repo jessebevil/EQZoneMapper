@@ -1,6 +1,9 @@
 //
 // EqgZone.cpp
 //
+// Copyright (C) 2026 ChatWithThisName. Part of EQZoneMapper, licensed under the GNU GPL v3; see LICENSE.
+// Adapted from EQEmu zone-utilities (GPL v2 or later) and MQ2Nav's mesh generator.
+//
 // Newer zones, stored in <zone>.eqg. There are two layouts:
 //
 //   "EQGZ"   a binary .zon listing models (.mod/.ter) and where they're placed. Terrain is one or

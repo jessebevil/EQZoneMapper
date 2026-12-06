@@ -1,6 +1,9 @@
 //
 // S3dZone.cpp
 //
+// Copyright (C) 2026 ChatWithThisName. Part of EQZoneMapper, licensed under the GNU GPL v3; see LICENSE.
+// Adapted from EQEmu zone-utilities (GPL v2 or later) and MQ2Nav's mesh generator.
+//
 // Older zones: <zone>.s3d holds <zone>.wld (the zone mesh) and objects.wld (where objects are
 // placed); <zone>_obj.s3d holds <zone>_obj.wld (the object models).
 //
