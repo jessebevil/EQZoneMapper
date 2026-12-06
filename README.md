@@ -55,15 +55,24 @@ Kept in `config\EQZoneMapper.ini` next to the program. Generation settings (`[Se
 
 ## Building
 
-Open `viewer\EQZoneMapper.vcxproj` in Visual Studio 2022 or later, or run
+Dear ImGui is a git submodule, so clone with `--recursive`:
+
+```
+git clone --recursive https://github.com/jessebevil/EQZoneMapper.git
+```
+
+(In an existing clone, run `git submodule update --init`. GitHub's "Download ZIP" leaves
+`viewer\imgui` empty, so clone instead.)
+
+Then open `viewer\EQZoneMapper.vcxproj` in Visual Studio 2022 or later, or run
 `msbuild viewer\EQZoneMapper.vcxproj -p:Configuration=Release -p:Platform=x64`.
-It needs nothing outside this folder (no vcpkg, zlib, glm or other projects) and links the C++
+It needs nothing else (no vcpkg, zlib, glm or other projects) and links the C++
 runtime statically, so the result, `bin\Release\EQZoneMapper.exe`, is a single file that runs
 on any 64-bit Windows.
 
 - `core\`: the `.s3d`/`.eqg` readers and the map builder
 - `viewer\`: the program (window, UI, camera, map file reader, zone scan)
-- `viewer\imgui\`: Dear ImGui
+- `viewer\imgui\`: Dear ImGui (submodule, pinned to v1.92.5)
 
 To share the viewer, send just `EQZoneMapper.exe`. It keeps its settings in a `config` folder
 next to itself, so put it somewhere writable (not under Program Files).
@@ -74,8 +83,8 @@ next to itself, so put it somewhere writable (not under Program Files).
   EQEmu's [zone-utilities](https://github.com/EQEmu/zone-utilities) (GPL v2 or later) and the mesh
   generator of [MQ2Nav](https://github.com/brainiac/MQ2Nav).
 - The UI is [Dear ImGui](https://github.com/ocornut/imgui) 1.92.5 (MIT license, see
-  `viewer\imgui\LICENSE.txt`), included unmodified: the core library plus the Win32 and OpenGL 2
-  backends.
+  `viewer\imgui\LICENSE.txt`), used unmodified as a submodule: the core library plus the Win32 and
+  OpenGL 2 backends.
 
 ## License
 
