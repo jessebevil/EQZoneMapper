@@ -35,8 +35,10 @@ Command line: `--zone <name>`, `--eqpath <folder>`, `--save`, `--screenshot <fil
 
 The zone list comes from a scan of the EverQuest folder: any `.s3d` containing `<zone>.wld` and
 `objects.wld`, or `.eqg` with a `.zon` file. If a `Zones.ini` (`[Expansion]` sections of
-`Long Name=shortname`, e.g. MQ2Nav's) sits next to the program, zones are grouped and named from it,
-and anything it doesn't list goes under "Other zones in EverQuest folder".
+`Long Name=shortname`) sits next to the program, zones are grouped and named from it, and anything
+it doesn't list goes under "Other zones in EverQuest folder". A `Zones.ini` based on MacroQuest's is
+included (`viewer\Zones.ini`) and the build copies it next to the exe; to update it, replace it with
+a newer one, such as MacroQuest's `data\resources\Zones.ini`.
 
 ## Settings
 
@@ -74,7 +76,8 @@ on any 64-bit Windows.
 - `viewer\`: the program (window, UI, camera, map file reader, zone scan)
 - `viewer\imgui\`: Dear ImGui (submodule, pinned to v1.92.5)
 
-To share the viewer, send just `EQZoneMapper.exe`. It keeps its settings in a `config` folder
+To share the viewer, send `EQZoneMapper.exe`, plus `Zones.ini` if you want zones grouped by
+expansion. It keeps its settings in a `config` folder
 next to itself, so put it somewhere writable (not under Program Files).
 
 ## Credits
@@ -82,6 +85,8 @@ next to itself, so put it somewhere writable (not under Program Files).
 - The zone readers in `core\` (`S3dZone.cpp`, `EqgZone.cpp`, `ZoneGeometry.cpp`) are adapted from
   EQEmu's [zone-utilities](https://github.com/EQEmu/zone-utilities) (GPL v2 or later) and the mesh
   generator of [MQ2Nav](https://github.com/brainiac/MQ2Nav).
+- `viewer\Zones.ini` is based on [MacroQuest](https://github.com/macroquest/macroquest)'s (GPL), with
+  newer zones added.
 - The UI is [Dear ImGui](https://github.com/ocornut/imgui) 1.92.5 (MIT license, see
   `viewer\imgui\LICENSE.txt`), used unmodified as a submodule: the core library plus the Win32 and
   OpenGL 2 backends.

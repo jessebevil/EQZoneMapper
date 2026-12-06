@@ -118,5 +118,8 @@
     <ClInclude Include="Viewer.h" />
     <ClInclude Include="ZoneScan.h" />
   </ItemGroup>
+  <ItemGroup>
+    <CopyFileToFolders Include="Zones.ini" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
