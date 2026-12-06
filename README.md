@@ -1,0 +1,77 @@
+# EQZoneMapper
+
+A standalone viewer that generates 3D EverQuest map files from the zone geometry in the client's
+`.eqg`/`.s3d` files, and shows existing map files (stock, Brewall's...) in 3D.
+
+Generated maps are written to `<EverQuest>\maps\ZoneMapper\<zone>.txt` in the stock map format, so
+they work anywhere stock maps do (and show up as a map folder in MQNearby). Lines keep their real
+heights, so height-filtering viewers show only the floor you're on.
+
+## Using it
+
+Run `EQZoneMapper.exe`. On first run, pick your EverQuest folder.
+
+- **Viewing map files**: tick **Map file** and pick a folder (stock maps, Brewall's Maps, ZoneMapper...).
+  Selecting a zone shows its map straight away; zone files aren't needed, so maps for removed zones work
+  too. Toggle the base/_1/_2/_3 layers and labels, use the file's colors or one color, and pick any
+  background color (black by default). Zones without a map in the folder are dimmed;
+  custom maps that aren't zones are listed under "Other map files".
+- **Generated map** / **Zone geometry**: turning either on loads the zone's geometry. Adjust the
+  generation settings and the map rebuilds as you go. **Save** writes `maps\ZoneMapper\<zone>.txt`;
+  **Save as defaults** keeps the settings for next time.
+- **Generate missing maps** builds a map, with the current generation settings, for every zone in your
+  install that has no map in `maps\ZoneMapper` yet. It runs in the background with a progress bar and
+  can be cancelled; failures are listed when you hover the button afterwards.
+- **See inside** hides surfaces facing away, so you can look into caves and buildings from outside.
+- Camera: hold the right (or left) mouse button to look around; W/S or the wheel fly where you're looking
+  (including up and down), A/D strafe, Q/E go straight down/up, middle drag slides, Shift/Ctrl are
+  fast/slow. F frames the zone, T looks straight down. The cursor's `/loc` is shown bottom right.
+- **Auto-contrast** draws lines and labels whose color is too close to the background in gray.
+
+Command line: `--zone <name>`, `--eqpath <folder>`, `--save`, `--screenshot <file.bmp>`,
+`--generate-missing [N]`, `--exit`.
+
+### Where the zone list comes from
+
+The zone list comes from a scan of the EverQuest folder: any `.s3d` containing `<zone>.wld` and
+`objects.wld`, or `.eqg` with a `.zon` file. If a `Zones.ini` (`[Expansion]` sections of
+`Long Name=shortname`, e.g. MQ2Nav's) sits next to the program, zones are grouped and named from it,
+and anything it doesn't list goes under "Other zones in EverQuest folder".
+
+## Settings
+
+Kept in `config\EQZoneMapper.ini` next to the program. Generation settings (`[Settings]`):
+
+| Key | Default | |
+|---|---|---|
+| FloorSlope | 50 | surfaces flatter than this (degrees) count as floor; floor edges become lines |
+| WallSlices | 1 | also cut walls horizontally (needed where walls aren't joined to floors) |
+| SliceStep | 15 | spacing of wall slices |
+| SliceNearFloorsOnly | 1 | keep only the slice just above each floor (one outline per level) |
+| SliceFloorReach | 6 | how far a wall may stand from the edge of its floor |
+| MinChainLength | 10 | drop connected runs of lines shorter than this |
+| SimplifyTolerance | 1 | how far simplified lines may stray from the geometry |
+| MaxLines | 150000 | cap per map; the longest runs are kept (0 = no cap) |
+
+## Building
+
+Open `viewer\EQZoneMapper.vcxproj` in Visual Studio 2022 or later, or run
+`msbuild viewer\EQZoneMapper.vcxproj -p:Configuration=Release -p:Platform=x64`.
+It needs nothing outside this folder (no vcpkg, zlib, glm or other projects) and links the C++
+runtime statically, so the result, `bin\Release\EQZoneMapper.exe`, is a single file that runs
+on any 64-bit Windows.
+
+- `core\`: the `.s3d`/`.eqg` readers and the map builder
+- `viewer\`: the program (window, UI, camera, map file reader, zone scan)
+- `viewer\imgui\`: Dear ImGui
+
+To share the viewer, send just `EQZoneMapper.exe`. It keeps its settings in a `config` folder
+next to itself, so put it somewhere writable (not under Program Files).
+
+## Credits
+
+- The zone file readers in `core\` follow the file formats as worked out by EQEmu's
+  [zone-utilities](https://github.com/EQEmu/zone-utilities) (GPL).
+- The UI is [Dear ImGui](https://github.com/ocornut/imgui) 1.92.5 (MIT license, see
+  `viewer\imgui\LICENSE.txt`), included unmodified: the core library plus the Win32 and OpenGL 2
+  backends.
